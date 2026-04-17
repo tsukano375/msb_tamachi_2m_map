@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>msb Tamachi 2km圏マップ</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+    #map { position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
+    .info-panel {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 1000;
+      background: rgba(255, 255, 255, 0.95);
+      padding: 12px 16px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+      max-width: 320px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .info-panel h3 {
+      margin: 0 0 8px 0;
+      font-size: 14px;
+      color: #333;
+    }
+    .info-panel .hint {
+      color: #666;
+      font-size: 12px;
+    }
+    #address-display {
+      margin-top: 8px;
+      padding: 8px;
+      background: #f5f5f5;
+      border-radius: 4px;
+      min-height: 40px;
+      word-break: break-all;
+    }
+    .center-label {
+      background: #d32f2f;
+      color: white;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-weight: bold;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div class="info-panel">
+    <h3>msb Tamachi 2km圏</h3>
+    <div class="hint">地図上をクリックすると、その地点の住所が表示されます。</div>
+    <div id="address-display">
+      <span style="color:#999;">地図上をクリックしてください</span>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script>
+    // Leaflet が CDN から読み込めなかった場合のフォールバック
+    if (typeof L === 'undefined') {
+      document.getElementById('map').innerHTML =
+        '<div style="padding:20px;color:#d32f2f;">地図ライブラリ(Leaflet)の読み込みに失敗しました。ネットワーク接続を確認するか、このファイルをローカルのブラウザで開いてください。</div>';
+      throw new Error('Leaflet failed to load');
+    }
+
+    // msb Tamachi の座標 (東京都港区芝浦3-1-21)
+    const CENTER = [35.6460, 139.7473];
+    const RADIUS_METERS = 2000;
+
+    // 地図初期化
+    const map = L.map('map').setView(CENTER, 15);
+
+    // OpenStreetMap タイル
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      maxZoom: 19
+    }).addTo(map);
+
+    // 中心マーカー
+    const centerMarker = L.marker(CENTER).addTo(map)
+      .bindPopup('<b>msb Tamachi</b><br>東京都港区芝浦3-1-21')
+      .openPopup();
+
+    // 2km 半径の円
+    const circle = L.circle(CENTER, {
+      radius: RADIUS_METERS,
+      color: '#d32f2f',
+      weight: 2,
+      fillColor: '#d32f2f',
+      fillOpacity: 0.08
+    }).addTo(map);
+
+    // 範囲に合わせてズーム
+    map.fitBounds(circle.getBounds());
+
+    // クリックマーカー（再利用）
+    let clickMarker = null;
+
+    // 住所表示
+    const addressDisplay = document.getElementById('address-display');
+
+    // 市区町村コード → 都道府県+区市町村名 の簡易マッピング (東京23区中心)
+    const MUNI_NAMES = {
+      "13101": "東京都千代田区", "13102": "東京都中央区", "13103": "東京都港区",
+      "13104": "東京都新宿区",   "13105": "東京都文京区", "13106": "東京都台東区",
+      "13107": "東京都墨田区",   "13108": "東京都江東区", "13109": "東京都品川区",
+      "13110": "東京都目黒区",   "13111": "東京都大田区", "13112": "東京都世田谷区",
+      "13113": "東京都渋谷区",   "13114": "東京都中野区", "13115": "東京都杉並区",
+      "13116": "東京都豊島区",   "13117": "東京都北区",   "13118": "東京都荒川区",
+      "13119": "東京都板橋区",   "13120": "東京都練馬区", "13121": "東京都足立区",
+      "13122": "東京都葛飾区",   "13123": "東京都江戸川区"
+    };
+
+    // 国土地理院の逆ジオコーダで逆ジオコーディング (町丁目レベル)
+    async function reverseGeocode(lat, lng) {
+      const url = `https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat=${lat}&lon=${lng}`;
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const r = data.results;
+        if (!r) return '住所が見つかりませんでした';
+        const muni = MUNI_NAMES[r.muniCd] || `(市区町村コード: ${r.muniCd})`;
+        const chome = r.lv01Nm || '';
+        return `${muni}${chome}`;
+      } catch (e) {
+        return '住所取得エラー: ' + e.message;
+      }
+    }
+
+    // 2点間の距離 (メートル) - Haversine
+    function distanceMeters(a, b) {
+      const R = 6371000;
+      const toRad = d => d * Math.PI / 180;
+      const dLat = toRad(b[0] - a[0]);
+      const dLon = toRad(b[1] - a[1]);
+      const lat1 = toRad(a[0]);
+      const lat2 = toRad(b[0]);
+      const h = Math.sin(dLat/2)**2 + Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2;
+      return 2 * R * Math.asin(Math.sqrt(h));
+    }
+
+    // クリックイベント
+    map.on('click', async (e) => {
+      const { lat, lng } = e.latlng;
+      const dist = distanceMeters(CENTER, [lat, lng]);
+      const withinRange = dist <= RADIUS_METERS;
+
+      // マーカー配置
+      if (clickMarker) map.removeLayer(clickMarker);
+      clickMarker = L.marker([lat, lng]).addTo(map);
+
+      // 住所取得中
+      addressDisplay.innerHTML = `
+        <div><b>緯度:</b> ${lat.toFixed(6)}</div>
+        <div><b>経度:</b> ${lng.toFixed(6)}</div>
+        <div><b>中心からの距離:</b> ${(dist/1000).toFixed(2)} km
+          ${withinRange ? '<span style="color:#2e7d32;">（圏内）</span>' : '<span style="color:#d32f2f;">（圏外）</span>'}
+        </div>
+        <div style="margin-top:6px;"><b>住所:</b> 取得中...</div>
+      `;
+
+      const address = await reverseGeocode(lat, lng);
+
+      addressDisplay.innerHTML = `
+        <div><b>緯度:</b> ${lat.toFixed(6)}</div>
+        <div><b>経度:</b> ${lng.toFixed(6)}</div>
+        <div><b>中心からの距離:</b> ${(dist/1000).toFixed(2)} km
+          ${withinRange ? '<span style="color:#2e7d32;">（圏内）</span>' : '<span style="color:#d32f2f;">（圏外）</span>'}
+        </div>
+        <div style="margin-top:6px;"><b>住所:</b><br>${address}</div>
+      `;
+
+      clickMarker.bindPopup(address).openPopup();
+    });
+  </script>
+</body>
+</html>
